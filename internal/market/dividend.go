@@ -95,9 +95,17 @@ func (t *TickerData) GetDividendData() error {
 		divs[d.Symbol] = dividend
 	}
 
+	// add any tickers without dividends
+	for _, s := range symbols {
+		if _, ok := divs[s]; !ok {
+			divs[s] = Dividend{}
+		}
+	}
+	// get latest trade prices
 	trades, err := t.Client.GetLatestTrades(symbols,
 		marketdata.GetLatestTradeRequest{})
 
+	// write them back to the tickers
 	for symbol, dividend := range divs {
 		ticker := t.Tickers[symbol]
 		dividend.AvgPayout = Average(dividend.Payouts)

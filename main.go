@@ -1,13 +1,14 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"goportman/internal/holdings"
 	"goportman/internal/market"
+	"goportman/ui"
 	"log"
 	"os"
 
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/app"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
 )
 
@@ -18,10 +19,15 @@ var (
 
 func main() {
 	holdings, err := holdings.LoadHoldings("data/config.yaml")
-
+	if err != nil {
+		log.Fatalf("Error loading config.yaml: %v", err)
+	}
 	tickerMap := make(map[string]market.Ticker, len(holdings.Assets))
 	for _, holding := range holdings.Assets {
-		tickerMap[holding.Symbol] = market.Ticker{Symbol: holding.Symbol}
+		tickerMap[holding.Symbol] = market.Ticker{
+			Symbol:   holding.Symbol,
+			Holdings: holding,
+		}
 	}
 
 	tickers := market.TickerData{
@@ -31,14 +37,12 @@ func main() {
 		}),
 		Tickers: tickerMap,
 	}
-	err = tickers.GetDividendData()
-	if err != nil {
-		fmt.Printf("Error getting dividend data: %v", err)
-	}
-	data, err := json.MarshalIndent(tickers, "", "    ")
-	if err != nil {
-		log.Fatal(err)
-	}
 
-	fmt.Println(string(data))
+	a := app.New()
+	w := a.NewWindow("GoPortman")
+
+	w.Resize(fyne.NewSize(1200, 800))
+	w.SetContent(ui.NewDashboard(tickers))
+
+	w.ShowAndRun()
 }

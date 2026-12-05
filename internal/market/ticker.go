@@ -1,6 +1,10 @@
 package market
 
-import "github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
+import (
+	"goportman/internal/holdings"
+
+	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
+)
 
 type TickerData struct {
 	Tickers map[string]Ticker
@@ -11,4 +15,5 @@ type Ticker struct {
 	Symbol    string
 	Dividends Dividend
 	Price     float64
+	Holdings  holdings.Asset
 }
