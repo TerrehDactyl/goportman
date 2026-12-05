@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"goportman/internal/holdings"
 	"goportman/internal/market"
 	"log"
 	"os"
@@ -16,33 +17,21 @@ var (
 )
 
 func main() {
+	holdings, err := holdings.LoadHoldings("data/config.yaml")
+
+	tickerMap := make(map[string]market.Ticker, len(holdings.Assets))
+	for _, holding := range holdings.Assets {
+		tickerMap[holding.Symbol] = market.Ticker{Symbol: holding.Symbol}
+	}
+
 	tickers := market.TickerData{
 		Client: marketdata.NewClient(marketdata.ClientOpts{
 			APIKey:    mApiKey,
 			APISecret: mApiSecret,
 		}),
-		Tickers: map[string]market.Ticker{
-			"F": {
-				Symbol: "F",
-			},
-			"PEP": {
-				Symbol: "PEP",
-			},
-			"PG": {
-				Symbol: "PG",
-			},
-			"VYM": {
-				Symbol: "VYM",
-			},
-			"VYMI": {
-				Symbol: "VYMI",
-			},
-			"SCHD": {
-				Symbol: "SCHD",
-			},
-		},
+		Tickers: tickerMap,
 	}
-	err := tickers.GetDividendData()
+	err = tickers.GetDividendData()
 	if err != nil {
 		fmt.Printf("Error getting dividend data: %v", err)
 	}
