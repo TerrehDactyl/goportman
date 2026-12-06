@@ -111,13 +111,22 @@ func (t *TickerData) GetDividendData() error {
 		dividend.AvgPayout = Average(dividend.Payouts)
 		ticker.Price = trades[symbol].Price
 		dividend.AvgYieldPerDiv = (dividend.AvgPayout / ticker.Price) * 100
-		dividend.AvgAnnualYield = dividend.AvgYieldPerDiv * float64(
-			len(dividend.Payouts))
+		// dividend.AvgAnnualYield = dividend.AvgYieldPerDiv * float64(
+		// 	len(dividend.Payouts))
+		dividend.AvgAnnualYield = Sum(dividend.Payouts) / ticker.Price * 100
 		dividend.NextProjectedExDate = ProjectNextExDate(dividend.ExDates)
 		ticker.Dividends = dividend
 		t.Tickers[symbol] = ticker
 	}
 	return nil
+}
+
+func Sum(values []float64) float64 {
+	var total float64
+	for _, v := range values {
+		total += v
+	}
+	return total
 }
 
 func ProjectNextExDate(dates []civil.Date) civil.Date {
