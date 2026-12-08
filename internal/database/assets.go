@@ -1,4 +1,4 @@
-package market
+package database
 
 import (
 	"fmt"
@@ -9,6 +9,20 @@ import (
 	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
 )
 
+type Alpaca struct {
+	Assets map[string]Asset
+	Client *marketdata.Client
+}
+
+type Asset struct {
+	Symbol    string
+	Name      string
+	Price     float64
+	Shares    float64
+	Goal      float64
+	Dividends Dividend
+}
+
 type Dividend struct {
 	NextPayDate         civil.Date
 	LastPayDate         civil.Date
@@ -18,22 +32,25 @@ type Dividend struct {
 	AvgPayout           float64
 	AvgYieldPerDiv      float64
 	AvgAnnualYield      float64
-	Payouts             []float64
+	payouts             []float64
 	ExDates             []civil.Date
 }
 
-func (t *TickerData) GetDividendData() error {
+func (a *Alpaca) GetAssetData() error {
+	if len(a.Assets) == 0 {
+		return nil
+	}
 	// get a 1 year range around today's date, we will use this to
 	// determine the frequency of dividends and estimate the next exdate
 	end := civil.DateOf(time.Now().AddDate(1, 0, 0))
 	start := civil.DateOf(time.Now().AddDate(-1, 0, 0))
 
 	var symbols []string
-	for _, s := range t.Tickers {
+	for _, s := range a.Assets {
 		symbols = append(symbols, s.Symbol)
 	}
 
-	actions, err := t.Client.GetCorporateActions(
+	actions, err := a.Client.GetCorporateActions(
 		marketdata.GetCorporateActionsRequest{
 			Symbols: symbols,
 			Types:   []string{"cash_dividend"},
@@ -57,12 +74,11 @@ func (t *TickerData) GetDividendData() error {
 		dividend := divs[d.Symbol]
 		dividend.ExDates = append(dividend.ExDates, d.ExDate)
 		// Store the dividend amount.
-		dividend.Payouts = append(dividend.Payouts, d.Rate)
+		dividend.payouts = append(dividend.payouts, d.Rate)
 
 		// Track the most recent actual ex-date.
 		if d.ExDate == today || d.ExDate.Before(today) {
-			if dividend.LastExDate.IsZero() ||
-				d.ExDate.After(dividend.LastExDate) {
+			if dividend.LastExDate.IsZero() || d.ExDate.After(dividend.LastExDate) {
 				dividend.LastExDate = d.ExDate
 			}
 		}
@@ -77,16 +93,14 @@ func (t *TickerData) GetDividendData() error {
 
 			// Track the most recent actual payment date.
 			if payDate == today || payDate.Before(today) {
-				if dividend.LastPayDate.IsZero() ||
-					payDate.After(dividend.LastPayDate) {
+				if dividend.LastPayDate.IsZero() || payDate.After(dividend.LastPayDate) {
 					dividend.LastPayDate = payDate
 				}
 			}
 
 			// Track the next announced payment date.
 			if payDate.After(today) {
-				if dividend.NextPayDate.IsZero() ||
-					payDate.Before(dividend.NextPayDate) {
+				if dividend.NextPayDate.IsZero() || payDate.Before(dividend.NextPayDate) {
 					dividend.NextPayDate = payDate
 				}
 			}
@@ -95,21 +109,38 @@ func (t *TickerData) GetDividendData() error {
 		divs[d.Symbol] = dividend
 	}
 
-	trades, err := t.Client.GetLatestTrades(symbols,
+	// add any tickers without dividends
+	for _, s := range symbols {
+		if _, ok := divs[s]; !ok {
+			divs[s] = Dividend{}
+		}
+	}
+	// get latest trade prices
+	trades, err := a.Client.GetLatestTrades(symbols,
 		marketdata.GetLatestTradeRequest{})
 
+	// write them back to the tickers
 	for symbol, dividend := range divs {
-		ticker := t.Tickers[symbol]
-		dividend.AvgPayout = Average(dividend.Payouts)
+		ticker := a.Assets[symbol]
+		dividend.AvgPayout = Average(dividend.payouts)
 		ticker.Price = trades[symbol].Price
 		dividend.AvgYieldPerDiv = (dividend.AvgPayout / ticker.Price) * 100
-		dividend.AvgAnnualYield = dividend.AvgYieldPerDiv * float64(
-			len(dividend.Payouts))
+		// dividend.AvgAnnualYield = dividend.AvgYieldPerDiv * float64(
+		// 	len(dividend.Payouts))
+		dividend.AvgAnnualYield = Sum(dividend.payouts) / ticker.Price * 100
 		dividend.NextProjectedExDate = ProjectNextExDate(dividend.ExDates)
 		ticker.Dividends = dividend
-		t.Tickers[symbol] = ticker
+		a.Assets[symbol] = ticker
 	}
 	return nil
+}
+
+func Sum(values []float64) float64 {
+	var total float64
+	for _, v := range values {
+		total += v
+	}
+	return total
 }
 
 func ProjectNextExDate(dates []civil.Date) civil.Date {
