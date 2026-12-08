@@ -1,11 +1,12 @@
 package main
 
 import (
-	"goportman/internal/holdings"
-	"goportman/internal/market"
+	"goportman/internal/database"
 	"log"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 
 	"cogentcore.org/core/core"
 	"cogentcore.org/core/events"
@@ -21,38 +22,77 @@ var (
 func main() {
 	// force x11 because wayland shits the bed
 	glfw.InitHint(glfw.PlatformHint, int(glfw.PlatformX11))
-	holdings, err := holdings.LoadHoldings("data/config.yaml")
+	db, err := database.Open()
 	if err != nil {
-		log.Fatalf("Error loading config.yaml: %v", err)
+		log.Fatal(err)
 	}
-	tickerMap := make(map[string]market.Ticker, len(holdings.Assets))
-	for _, holding := range holdings.Assets {
-		tickerMap[holding.Symbol] = market.Ticker{
-			Symbol:   holding.Symbol,
-			Holdings: holding,
-		}
+	defer db.Close()
+
+	tickers, err := db.GetTickers()
+	if err != nil {
+		log.Fatalf("Error getting ticker data from db: %v", err)
 	}
 
-	tickers := market.TickerData{
+	client := database.Alpaca{
 		Client: marketdata.NewClient(marketdata.ClientOpts{
 			APIKey:    mApiKey,
 			APISecret: mApiSecret,
 		}),
-		Tickers: tickerMap,
+		Assets: tickers,
 	}
-	err = tickers.GetDividendData()
+	err = client.GetAssetData()
 	if err != nil {
-		log.Fatalf("Error getting dividend data: %v", err)
+		log.Fatalf("Error getting asset data: %v", err)
 	}
+
 	b := core.NewBody("GoPortman")
+	var table *core.WidgetBase
+	var rows []database.Asset
+	bt := core.NewButton(b).SetText("+")
+	bt.OnClick(func(e events.Event) {
+		d := core.NewBody("Add Ticker")
+		core.NewText(d).SetType(core.TextTitleMedium).SetText("Ticker")
+		tf := core.NewTextField(d)
+		core.NewText(d).SetType(core.TextTitleMedium).SetText("Shares")
+		sf := core.NewTextField(d)
+		core.NewText(d).SetType(core.TextTitleMedium).SetText("Goal")
+		gf := core.NewTextField(d)
+		d.AddBottomBar(func(bar *core.Frame) {
+			d.AddCancel(bar)
+			d.AddOK(bar).OnClick(func(e events.Event) {
+				fsf, err := strconv.ParseFloat(sf.Text(), 64)
+				if err != nil {
+					log.Printf("ERROR: unable to parse Share Value: %v", err)
+				}
+				fgf, err := strconv.ParseFloat(gf.Text(), 64)
+				if err != nil {
+					log.Printf("ERROR: unable to parse Goal Value: %v", err)
+				}
+				t := database.Asset{
+					Symbol: strings.ToUpper(tf.Text()),
+					Shares: fsf,
+					Goal:   fgf,
+				}
+				client.Assets[t.Symbol] = t
+				err = client.GetAssetData()
+				if err != nil {
+					log.Fatalf("Error getting asset data: %v", err)
+				}
+				err = db.UpdateTicker(client.Assets[t.Symbol])
+				if err != nil {
+					log.Printf("Error updating ticker in db: %v", err)
+				}
+				rows = loadRows(client.Assets)
+				table.Update()
 
-	// Create a slice for the table.
-	rows := make([]market.Ticker, 0, len(tickers.Tickers))
-
-	loadRows(tickers.Tickers)
+			})
+		})
+		d.RunDialog(bt)
+	})
+	rows = loadRows(client.Assets)
 
 	// Create the table.
-	table := core.NewTable(b).
+	table = core.NewTable(b).
 		SetSlice(&rows).
 		SetReadOnly(true)
 
@@ -60,17 +100,15 @@ func main() {
 	core.NewButton(b).
 		SetText("Refresh").
 		OnClick(func(e events.Event) {
-			rows = loadRows(tickers.Tickers)
+			rows = loadRows(client.Assets)
 			table.Update()
 		})
 
-	// Start the application.
 	b.RunMainWindow()
-
 }
 
-func loadRows(tickers map[string]market.Ticker) []market.Ticker {
-	rows := make([]market.Ticker, 0, len(tickers))
+func loadRows(tickers map[string]database.Asset) []database.Asset {
+	rows := make([]database.Asset, 0, len(tickers))
 
 	for _, ticker := range tickers {
 		rows = append(rows, ticker)
