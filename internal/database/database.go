@@ -55,7 +55,10 @@ func createTables(db *sql.DB) error {
 		name TEXT NOT NULL DEFAULT '',
 		shares REAL NOT NULL DEFAULT 0,
 		price REAL NOT NULL DEFAULT 0,
-		goal REAL NOT NULL DEFAULT 0
+		goal REAL NOT NULL DEFAULT 0,
+		currentValue REAL NOT NULL DEFAULT 0,
+		remainingShares REAL NOT NULL DEFAULT 0,
+		remainingCost REAL NOT NULL DEFAULT 0
 	);
 	`
 
@@ -67,7 +70,8 @@ func (db *DB) CreateTicker(t Asset) error {
 	t.Symbol = strings.ToUpper(strings.TrimSpace(t.Symbol))
 
 	query := `
-	INSERT INTO tickers (symbol, name, shares, goal, )
+	INSERT INTO tickers (symbol, name, shares, goal, currentValue, 
+	remainingShares, remainingCost)
 	VALUES (?, ?, ?, ?, ?)
 	`
 
@@ -78,6 +82,9 @@ func (db *DB) CreateTicker(t Asset) error {
 		t.Shares,
 		t.Price,
 		t.Goal,
+		t.CurrentValue,
+		t.RemainingShares,
+		t.RemainingCost,
 	)
 
 	return err
@@ -87,7 +94,7 @@ func (db *DB) GetTicker(symbol string) (Asset, error) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 
 	query := `
-	SELECT symbol, name, shares, price, goal
+	SELECT symbol, name, shares, price, goal, currentValue, remainingShares, remainingCost
 	FROM tickers
 	WHERE symbol = ?
 	`
@@ -100,6 +107,9 @@ func (db *DB) GetTicker(symbol string) (Asset, error) {
 		&t.Shares,
 		&t.Price,
 		&t.Goal,
+		&t.CurrentValue,
+		&t.RemainingShares,
+		&t.RemainingCost,
 	)
 
 	if err != nil {
@@ -111,7 +121,7 @@ func (db *DB) GetTicker(symbol string) (Asset, error) {
 
 func (db *DB) GetTickers() (map[string]Asset, error) {
 	query := `
-	SELECT symbol, name, shares, price, goal
+	SELECT symbol, name, shares, price, goal, currentValue, remainingShares, remainingCost
 	FROM tickers
 	ORDER BY symbol
 	`
@@ -133,6 +143,9 @@ func (db *DB) GetTickers() (map[string]Asset, error) {
 			&t.Shares,
 			&t.Price,
 			&t.Goal,
+			&t.CurrentValue,
+			&t.RemainingShares,
+			&t.RemainingCost,
 		)
 		if err != nil {
 			return nil, err
@@ -168,6 +181,9 @@ func (db *DB) UpdateTicker(t Asset) error {
 		t.Shares,
 		t.Price,
 		t.Goal,
+		t.CurrentValue,
+		t.RemainingShares,
+		t.RemainingCost,
 	)
 
 	return err
