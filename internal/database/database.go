@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,24 +59,31 @@ func createTables(db *sql.DB) error {
 		goal REAL NOT NULL DEFAULT 0,
 		currentValue REAL NOT NULL DEFAULT 0,
 		remainingShares REAL NOT NULL DEFAULT 0,
-		remainingCost REAL NOT NULL DEFAULT 0
+		remainingCost REAL NOT NULL DEFAULT 0,
+		dividends TEXT NOT NULL DEFAULT '{}'
 	);
 	`
 
 	_, err := db.Exec(query)
+
 	return err
 }
 
 func (db *DB) CreateTicker(t Asset) error {
 	t.Symbol = strings.ToUpper(strings.TrimSpace(t.Symbol))
-
+	dividends, err := json.Marshal(t.Dividends)
+	if err != nil {
+		return err
+	}
 	query := `
-	INSERT INTO tickers (symbol, name, shares, goal, currentValue, 
-	remainingShares, remainingCost)
-	VALUES (?, ?, ?, ?, ?)
-	`
+    INSERT INTO tickers (
+        symbol, name, shares, price, goal,
+        currentValue, remainingShares, remainingCost, dividends
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
 
-	_, err := db.Exec(
+	_, err = db.Exec(
 		query,
 		t.Symbol,
 		t.Name,
@@ -85,6 +93,7 @@ func (db *DB) CreateTicker(t Asset) error {
 		t.CurrentValue,
 		t.RemainingShares,
 		t.RemainingCost,
+		dividends,
 	)
 
 	return err
@@ -92,9 +101,10 @@ func (db *DB) CreateTicker(t Asset) error {
 
 func (db *DB) GetTicker(symbol string) (Asset, error) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-
+	var dividends string
 	query := `
-	SELECT symbol, name, shares, price, goal, currentValue, remainingShares, remainingCost
+	SELECT symbol, name, shares, price, goal, currentValue, remainingShares, 
+	remainingCost, dividends
 	FROM tickers
 	WHERE symbol = ?
 	`
@@ -110,18 +120,23 @@ func (db *DB) GetTicker(symbol string) (Asset, error) {
 		&t.CurrentValue,
 		&t.RemainingShares,
 		&t.RemainingCost,
+		&dividends,
 	)
 
 	if err != nil {
 		return Asset{}, err
 	}
 
+	if err := json.Unmarshal([]byte(dividends), &t.Dividends); err != nil {
+		return Asset{}, err
+	}
 	return t, nil
 }
 
 func (db *DB) GetTickers() (map[string]Asset, error) {
 	query := `
-	SELECT symbol, name, shares, price, goal, currentValue, remainingShares, remainingCost
+	SELECT symbol, name, shares, price, goal,
+	       currentValue, remainingShares, remainingCost, dividends
 	FROM tickers
 	ORDER BY symbol
 	`
@@ -136,6 +151,7 @@ func (db *DB) GetTickers() (map[string]Asset, error) {
 
 	for rows.Next() {
 		var t Asset
+		var dividends string
 
 		err := rows.Scan(
 			&t.Symbol,
@@ -146,8 +162,13 @@ func (db *DB) GetTickers() (map[string]Asset, error) {
 			&t.CurrentValue,
 			&t.RemainingShares,
 			&t.RemainingCost,
+			&dividends,
 		)
 		if err != nil {
+			return nil, err
+		}
+
+		if err := json.Unmarshal([]byte(dividends), &t.Dividends); err != nil {
 			return nil, err
 		}
 
@@ -163,18 +184,28 @@ func (db *DB) GetTickers() (map[string]Asset, error) {
 
 func (db *DB) UpdateTicker(t Asset) error {
 	t.Symbol = strings.ToUpper(strings.TrimSpace(t.Symbol))
-
+	dividends, err := json.Marshal(t.Dividends)
+	if err != nil {
+		return err
+	}
 	query := `
-        INSERT INTO tickers (symbol, name, shares, price, goal)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(symbol) DO UPDATE SET
-            name = excluded.name,
-            shares = excluded.shares,
-            price = excluded.price,
-            goal = excluded.goal
+    INSERT INTO tickers (
+        symbol, name, shares, price, goal,
+        currentValue, remainingShares, remainingCost, dividends
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(symbol) DO UPDATE SET
+        name = excluded.name,
+        shares = excluded.shares,
+        price = excluded.price,
+        goal = excluded.goal,
+        currentValue = excluded.currentValue,
+        remainingShares = excluded.remainingShares,
+        remainingCost = excluded.remainingCost,
+		dividends = excluded.dividends
     `
 
-	_, err := db.Exec(
+	_, err = db.Exec(
 		query,
 		t.Symbol,
 		t.Name,
@@ -184,6 +215,7 @@ func (db *DB) UpdateTicker(t Asset) error {
 		t.CurrentValue,
 		t.RemainingShares,
 		t.RemainingCost,
+		dividends,
 	)
 
 	return err

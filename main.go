@@ -152,18 +152,24 @@ func main() {
 			table.Update()
 		})
 	rows = loadRows(client.Assets)
+
 	dividendsCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Dividends")
+	symbolCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Symbol")
 
 	table = core.NewTable(b)
 
 	table.SetTableStyler(func(w core.Widget, s *styles.Style, row, col int) {
-		if col != dividendsCol || row < 0 || row >= len(rows) {
-			return
+		if col == dividendsCol && row >= 0 && row < len(rows) {
+			if hasUpcomingExDate(rows[row]) {
+				s.Background = colors.Scheme.Error.Base
+				s.Color = colors.Scheme.Error.On
+			}
 		}
-		if hasUpcomingExDate(rows[row]) {
-			s.Background = colors.Scheme.Error.Base
-			s.Color = colors.Scheme.Error.On
+		if col == symbolCol && row >= 0 && row < len(rows) {
+			w.AsWidget().SetTooltip(rows[row].Name)
 		}
+		wb := w.AsWidget()
+		wb.Styles.Grow.X = 0
 	})
 	table.SetSlice(&rows)
 	table.SetReadOnly(true)
@@ -217,11 +223,23 @@ func loadRows(tickers map[string]database.Asset) []database.Asset {
 }
 
 func fieldIndex(t reflect.Type, name string) int {
+	visibleIndex := 0
+
 	for i := 0; i < t.NumField(); i++ {
-		if t.Field(i).Name == name {
-			return i
+		field := t.Field(i)
+
+		// Skip fields hidden from the table.
+		if field.Tag.Get("table") == "-" {
+			continue
 		}
+
+		if field.Name == name {
+			return visibleIndex
+		}
+
+		visibleIndex++
 	}
+
 	return -1
 }
 

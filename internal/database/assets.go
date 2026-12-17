@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -19,13 +20,13 @@ type Alpaca struct {
 
 type Asset struct {
 	Symbol          string
-	Name            string
+	Name            string `table:"-"`
 	Price           float64
-	CurrentValue    float64
 	Shares          float64
-	RemainingShares float64
-	RemainingCost   float64
 	Goal            float64
+	CurrentValue    float64 `label:"Value"`
+	RemainingShares float64 `label:"Remaining"`
+	RemainingCost   float64 `label:"Cost"`
 	Dividends       Dividend
 }
 
@@ -40,6 +41,90 @@ type Dividend struct {
 	AnnualYield             float64
 	Payouts                 []float64
 	ExDates                 []civil.Date
+}
+
+func (d Dividend) MarshalJSON() ([]byte, error) {
+	type Alias Dividend
+
+	return json.Marshal(&struct {
+		NextPayDate         string `json:"NextPayDate"`
+		LastPayDate         string `json:"LastPayDate"`
+		LastExDate          string `json:"LastExDate"`
+		NextExDate          string `json:"NextExDate"`
+		NextProjectedExDate string `json:"NextProjectedExDate"`
+		*Alias
+	}{
+		NextPayDate:         dateString(d.NextPayDate),
+		LastPayDate:         dateString(d.LastPayDate),
+		LastExDate:          dateString(d.LastExDate),
+		NextExDate:          dateString(d.NextExDate),
+		NextProjectedExDate: dateString(d.NextProjectedExDate),
+		Alias:               (*Alias)(&d),
+	})
+}
+
+func (d *Dividend) UnmarshalJSON(data []byte) error {
+	type Alias Dividend
+
+	aux := struct {
+		NextPayDate         string   `json:"NextPayDate"`
+		LastPayDate         string   `json:"LastPayDate"`
+		LastExDate          string   `json:"LastExDate"`
+		NextExDate          string   `json:"NextExDate"`
+		NextProjectedExDate string   `json:"NextProjectedExDate"`
+		ExDates             []string `json:"ExDates"`
+		*Alias
+	}{
+		Alias: (*Alias)(d),
+	}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	var err error
+
+	if d.NextPayDate, err = parseDate(aux.NextPayDate); err != nil {
+		return err
+	}
+	if d.LastPayDate, err = parseDate(aux.LastPayDate); err != nil {
+		return err
+	}
+	if d.LastExDate, err = parseDate(aux.LastExDate); err != nil {
+		return err
+	}
+	if d.NextExDate, err = parseDate(aux.NextExDate); err != nil {
+		return err
+	}
+	if d.NextProjectedExDate, err = parseDate(aux.NextProjectedExDate); err != nil {
+		return err
+	}
+
+	d.ExDates = make([]civil.Date, 0, len(aux.ExDates))
+	for _, date := range aux.ExDates {
+		parsed, err := parseDate(date)
+		if err != nil {
+			return err
+		}
+		d.ExDates = append(d.ExDates, parsed)
+	}
+
+	return nil
+}
+
+func parseDate(s string) (civil.Date, error) {
+	if s == "" || s == "0000-00-00" {
+		return civil.Date{}, nil
+	}
+
+	return civil.ParseDate(s)
+}
+
+func dateString(d civil.Date) string {
+	if !d.IsValid() {
+		return ""
+	}
+	return d.String()
 }
 
 func (a *Alpaca) GetAssetData() error {
