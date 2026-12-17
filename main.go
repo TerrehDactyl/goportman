@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	_ "embed"
+
 	"cloud.google.com/go/civil"
 	"cogentcore.org/core/colors"
 	"cogentcore.org/core/core"
@@ -24,12 +26,14 @@ import (
 var (
 	mApiKey    = os.Getenv("ALPACA_API_KEY")
 	mApiSecret = os.Getenv("ALPACA_API_SECRET")
+	//go:embed gpm.svg
+	appIcon string
 )
 
 func main() {
 	// Force X11 because Wayland has resize issues.
 	glfw.InitHint(glfw.PlatformHint, int(glfw.PlatformX11))
-
+	core.AppIcon = appIcon
 	db, err := database.Open()
 	if err != nil {
 		log.Fatal(err)
@@ -194,6 +198,7 @@ func main() {
 
 		table.AsyncUnlock()
 	}()
+
 	b.RunMainWindow()
 }
 
