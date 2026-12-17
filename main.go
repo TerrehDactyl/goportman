@@ -14,6 +14,7 @@ import (
 	"cogentcore.org/core/colors"
 	"cogentcore.org/core/core"
 	"cogentcore.org/core/events"
+	"cogentcore.org/core/icons"
 	"cogentcore.org/core/styles"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/alpaca"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
@@ -54,18 +55,21 @@ func main() {
 		AllSymbols: make(map[string]string),
 	}
 
-	err = client.GetAssetData()
-	if err != nil {
-		log.Fatalf("Error getting asset data: %v", err)
-	}
+	// err = client.GetAssetData()
+	// if err != nil {
+	// 	log.Fatalf("Error getting asset data: %v", err)
+	// }
 
 	b := core.NewBody("GoPortman")
-
-	var table *core.WidgetBase
+	toolbar := core.NewFrame(b)
+	toolbar.Styler(func(s *styles.Style) {
+		s.Direction = styles.Row
+	})
+	var table *core.Table
 	var rows []database.Asset
 
 	// Add ticker button.
-	bt := core.NewButton(b).SetText("+")
+	bt := core.NewButton(toolbar).SetIcon(icons.Add)
 
 	bt.OnClick(func(e events.Event) {
 		d := core.NewBody("Add Ticker")
@@ -130,27 +134,9 @@ func main() {
 
 		d.RunDialog(bt)
 	})
-
-	rows = loadRows(client.Assets)
-	dividendsCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Dividends")
-
-	table = core.NewTable(b).
-		SetTableStyler(func(w core.Widget, s *styles.Style, row, col int) {
-			if col != dividendsCol || row < 0 || row >= len(rows) {
-				return
-			}
-
-			if hasUpcomingExDate(rows[row]) {
-				s.Background = colors.Scheme.Error.Base
-				s.Color = colors.Scheme.Error.On
-			}
-		}).
-		SetSlice(&rows).
-		SetReadOnly(true)
-
 	// Refresh from the main map.
-	core.NewButton(b).
-		SetText("Refresh").
+	core.NewButton(toolbar).
+		SetIcon(icons.Refresh).
 		OnClick(func(e events.Event) {
 			err := client.GetAssetData()
 			if err != nil {
@@ -161,7 +147,53 @@ func main() {
 			rows = loadRows(client.Assets)
 			table.Update()
 		})
+	rows = loadRows(client.Assets)
+	dividendsCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Dividends")
 
+	table = core.NewTable(b)
+
+	table.SetTableStyler(func(w core.Widget, s *styles.Style, row, col int) {
+		if col != dividendsCol || row < 0 || row >= len(rows) {
+			return
+		}
+		if hasUpcomingExDate(rows[row]) {
+			s.Background = colors.Scheme.Error.Base
+			s.Color = colors.Scheme.Error.On
+		}
+	})
+	table.SetSlice(&rows)
+	table.SetReadOnly(true)
+	table.SetRowButton(icons.Delete, "Remove ticker", func(item any) {
+		asset := item.(*database.Asset)
+		db.DeleteTicker(asset.Symbol)
+		delete(client.Assets, asset.Symbol)
+		rows = loadRows(client.Assets)
+		table.Update()
+	})
+
+	go func() {
+		// Refresh data from Alpaca.
+		err := client.GetAssetData()
+		if err != nil {
+			log.Printf("Error refreshing asset data: %v", err)
+			return
+		}
+
+		// Save refreshed data to SQLite.
+		for _, asset := range client.Assets {
+			if err := db.UpdateTicker(asset); err != nil {
+				log.Printf("Error updating %s: %v", asset.Symbol, err)
+			}
+		}
+
+		// Update the table.
+		table.AsyncLock()
+
+		rows = loadRows(client.Assets)
+		table.Update()
+
+		table.AsyncUnlock()
+	}()
 	b.RunMainWindow()
 }
 
