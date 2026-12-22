@@ -1,56 +1,171 @@
 package database
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
 	"cloud.google.com/go/civil"
+	"github.com/alpacahq/alpaca-trade-api-go/v3/alpaca"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
 )
 
 type Alpaca struct {
-	Assets map[string]Asset
-	Client *marketdata.Client
+	Assets     map[string]Asset
+	Market     *marketdata.Client
+	Trading    *alpaca.Client
+	AllSymbols map[string]string
 }
 
 type Asset struct {
-	Symbol    string
-	Name      string
-	Price     float64
-	Shares    float64
-	Goal      float64
-	Dividends Dividend
+	Symbol          string
+	Name            string `table:"-"`
+	Price           float64
+	Shares          float64
+	Goal            float64
+	CurrentValue    float64 `label:"Value"`
+	RemainingShares float64 `label:"Remaining"`
+	RemainingCost   float64 `label:"Cost"`
+	Dividends       Dividend
 }
 
 type Dividend struct {
-	NextPayDate         civil.Date
-	LastPayDate         civil.Date
-	LastExDate          civil.Date
-	NextExDate          civil.Date
-	NextProjectedExDate civil.Date
-	AvgPayout           float64
-	AvgYieldPerDiv      float64
-	AvgAnnualYield      float64
-	payouts             []float64
-	ExDates             []civil.Date
+	NextPayDate             civil.Date
+	LastPayDate             civil.Date
+	LastExDate              civil.Date
+	NextExDate              civil.Date
+	NextProjectedExDate     civil.Date
+	AveragePayout           float64
+	AverageYieldPerDividend float64
+	AnnualYield             float64
+	Payouts                 []float64
+	ExDates                 []civil.Date
+}
+
+func (d Dividend) MarshalJSON() ([]byte, error) {
+	type Alias Dividend
+
+	return json.Marshal(&struct {
+		NextPayDate         string `json:"NextPayDate"`
+		LastPayDate         string `json:"LastPayDate"`
+		LastExDate          string `json:"LastExDate"`
+		NextExDate          string `json:"NextExDate"`
+		NextProjectedExDate string `json:"NextProjectedExDate"`
+		*Alias
+	}{
+		NextPayDate:         dateString(d.NextPayDate),
+		LastPayDate:         dateString(d.LastPayDate),
+		LastExDate:          dateString(d.LastExDate),
+		NextExDate:          dateString(d.NextExDate),
+		NextProjectedExDate: dateString(d.NextProjectedExDate),
+		Alias:               (*Alias)(&d),
+	})
+}
+
+func (d *Dividend) UnmarshalJSON(data []byte) error {
+	type Alias Dividend
+
+	aux := struct {
+		NextPayDate         string   `json:"NextPayDate"`
+		LastPayDate         string   `json:"LastPayDate"`
+		LastExDate          string   `json:"LastExDate"`
+		NextExDate          string   `json:"NextExDate"`
+		NextProjectedExDate string   `json:"NextProjectedExDate"`
+		ExDates             []string `json:"ExDates"`
+		*Alias
+	}{
+		Alias: (*Alias)(d),
+	}
+
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+
+	var err error
+
+	if d.NextPayDate, err = parseDate(aux.NextPayDate); err != nil {
+		return err
+	}
+	if d.LastPayDate, err = parseDate(aux.LastPayDate); err != nil {
+		return err
+	}
+	if d.LastExDate, err = parseDate(aux.LastExDate); err != nil {
+		return err
+	}
+	if d.NextExDate, err = parseDate(aux.NextExDate); err != nil {
+		return err
+	}
+	if d.NextProjectedExDate, err = parseDate(aux.NextProjectedExDate); err != nil {
+		return err
+	}
+
+	d.ExDates = make([]civil.Date, 0, len(aux.ExDates))
+	for _, date := range aux.ExDates {
+		parsed, err := parseDate(date)
+		if err != nil {
+			return err
+		}
+		d.ExDates = append(d.ExDates, parsed)
+	}
+
+	return nil
+}
+
+func parseDate(s string) (civil.Date, error) {
+	if s == "" || s == "0000-00-00" {
+		return civil.Date{}, nil
+	}
+
+	return civil.ParseDate(s)
+}
+
+func dateString(d civil.Date) string {
+	if !d.IsValid() {
+		return ""
+	}
+	return d.String()
 }
 
 func (a *Alpaca) GetAssetData() error {
 	if len(a.Assets) == 0 {
 		return nil
 	}
+
+	// should only have to do this once at startup
+	if len(a.AllSymbols) == 0 {
+		allAssets, err := a.Trading.GetAssets(alpaca.GetAssetsRequest{
+			Status: "active",
+		})
+		if err != nil {
+			return err
+		}
+
+		for _, asset := range allAssets {
+			a.AllSymbols[asset.Symbol] = asset.Name
+		}
+	}
+
 	// get a 1 year range around today's date, we will use this to
 	// determine the frequency of dividends and estimate the next exdate
 	end := civil.DateOf(time.Now().AddDate(1, 0, 0))
 	start := civil.DateOf(time.Now().AddDate(-1, 0, 0))
 
 	var symbols []string
+	divs := make(map[string]Dividend, len(a.Assets))
+
 	for _, s := range a.Assets {
 		symbols = append(symbols, s.Symbol)
+		divs[s.Symbol] = Dividend{}
+		// if we don't have a name for the asset, get the name
+		if s.Name == "" {
+			ticker := a.Assets[s.Symbol]
+			ticker.Name = a.AllSymbols[s.Symbol]
+			a.Assets[s.Symbol] = ticker
+		}
 	}
 
-	actions, err := a.Client.GetCorporateActions(
+	actions, err := a.Market.GetCorporateActions(
 		marketdata.GetCorporateActionsRequest{
 			Symbols: symbols,
 			Types:   []string{"cash_dividend"},
@@ -68,13 +183,11 @@ func (a *Alpaca) GetAssetData() error {
 
 	today := civil.DateOf(time.Now())
 
-	divs := make(map[string]Dividend, len(symbols))
-
 	for _, d := range actions.CashDividends {
 		dividend := divs[d.Symbol]
 		dividend.ExDates = append(dividend.ExDates, d.ExDate)
 		// Store the dividend amount.
-		dividend.payouts = append(dividend.payouts, d.Rate)
+		dividend.Payouts = append(dividend.Payouts, d.Rate)
 
 		// Track the most recent actual ex-date.
 		if d.ExDate == today || d.ExDate.Before(today) {
@@ -109,25 +222,20 @@ func (a *Alpaca) GetAssetData() error {
 		divs[d.Symbol] = dividend
 	}
 
-	// add any tickers without dividends
-	for _, s := range symbols {
-		if _, ok := divs[s]; !ok {
-			divs[s] = Dividend{}
-		}
-	}
 	// get latest trade prices
-	trades, err := a.Client.GetLatestTrades(symbols,
+	trades, err := a.Market.GetLatestTrades(symbols,
 		marketdata.GetLatestTradeRequest{})
 
 	// write them back to the tickers
 	for symbol, dividend := range divs {
 		ticker := a.Assets[symbol]
-		dividend.AvgPayout = Average(dividend.payouts)
+		dividend.AveragePayout = Average(dividend.Payouts)
 		ticker.Price = trades[symbol].Price
-		dividend.AvgYieldPerDiv = (dividend.AvgPayout / ticker.Price) * 100
-		// dividend.AvgAnnualYield = dividend.AvgYieldPerDiv * float64(
-		// 	len(dividend.Payouts))
-		dividend.AvgAnnualYield = Sum(dividend.payouts) / ticker.Price * 100
+		ticker.RemainingShares = ticker.Goal - ticker.Shares
+		ticker.RemainingCost = ticker.RemainingShares * ticker.Price
+		ticker.CurrentValue = ticker.Shares * ticker.Price
+		dividend.AverageYieldPerDividend = (dividend.AveragePayout / ticker.Price) * 100
+		dividend.AnnualYield = Sum(dividend.Payouts) / ticker.Price * 100
 		dividend.NextProjectedExDate = ProjectNextExDate(dividend.ExDates)
 		ticker.Dividends = dividend
 		a.Assets[symbol] = ticker
