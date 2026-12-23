@@ -30,6 +30,11 @@ var (
 	appIcon string
 )
 
+type AssetRow struct {
+	Edit icons.Icon `label:" "`
+	database.Asset
+}
+
 func main() {
 	// Force X11 because Wayland has resize issues.
 	glfw.InitHint(glfw.PlatformHint, int(glfw.PlatformX11))
@@ -59,18 +64,13 @@ func main() {
 		AllSymbols: make(map[string]string),
 	}
 
-	// err = client.GetAssetData()
-	// if err != nil {
-	// 	log.Fatalf("Error getting asset data: %v", err)
-	// }
-
 	b := core.NewBody("GoPortman")
 	toolbar := core.NewFrame(b)
 	toolbar.Styler(func(s *styles.Style) {
 		s.Direction = styles.Row
 	})
 	var table *core.Table
-	var rows []database.Asset
+	var rows []AssetRow
 
 	// Add ticker button.
 	bt := core.NewButton(toolbar).SetIcon(icons.Add)
@@ -149,31 +149,55 @@ func main() {
 			}
 
 			rows = loadRows(client.Assets)
+
 			table.Update()
 		})
+
 	rows = loadRows(client.Assets)
 
-	dividendsCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Dividends")
-	symbolCol := fieldIndex(reflect.TypeOf(database.Asset{}), "Symbol")
-
 	table = core.NewTable(b)
+	editCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Edit")
+	dividendsCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Dividends")
+	symbolCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Symbol")
 
 	table.SetTableStyler(func(w core.Widget, s *styles.Style, row, col int) {
+		if col == editCol {
+			w.AsWidget().SetTooltip("Edit ticker")
+			w.AsWidget().OnClick(func(e events.Event) {
+				e.SetHandled()
+
+				if row >= 0 && row < len(rows) {
+					editAssetDialog(table, &rows[row].Asset, func() {
+						// Save to SQLite.
+						db.UpdateTicker(rows[row].Asset)
+						client.Assets[rows[row].Asset.Symbol] = rows[row].Asset
+
+						// Rebuild rows and refresh the table.
+						rows = loadRows(client.Assets)
+						// table.SetSlice(&rows)
+						table.Update()
+					})
+				}
+			})
+		}
+
 		if col == dividendsCol && row >= 0 && row < len(rows) {
 			if hasUpcomingExDate(rows[row]) {
 				s.Background = colors.Scheme.Error.Base
 				s.Color = colors.Scheme.Error.On
 			}
 		}
+
 		if col == symbolCol && row >= 0 && row < len(rows) {
 			w.AsWidget().SetTooltip(rows[row].Name)
 		}
-		wb := w.AsWidget()
-		wb.Styles.Grow.X = 0
+
+		w.AsWidget().Styles.Grow.X = 0
 	})
+
 	table.SetSlice(&rows)
 	table.SetReadOnly(true)
-	table.SetRowButton(icons.Delete, "Remove ticker", func(item any) {
+	table.SetRowButton(icons.Delete, "Remove Ticker", func(item any) {
 		asset := item.(*database.Asset)
 		db.DeleteTicker(asset.Symbol)
 		delete(client.Assets, asset.Symbol)
@@ -208,11 +232,40 @@ func main() {
 	b.RunMainWindow()
 }
 
-func loadRows(tickers map[string]database.Asset) []database.Asset {
-	rows := make([]database.Asset, 0, len(tickers))
+func editAssetDialog(parent core.Widget, asset *database.Asset, onSave func()) {
+	edit := database.AssetEdit{
+		Shares: asset.Shares,
+		Goal:   asset.Goal,
+	}
 
-	for _, ticker := range tickers {
-		rows = append(rows, ticker)
+	d := core.NewBody("Edit Asset")
+	core.NewForm(d).SetStruct(&edit)
+
+	d.AddBottomBar(func(bar *core.Frame) {
+		d.AddCancel(bar)
+
+		d.AddOK(bar).SetText("Save").OnClick(func(e events.Event) {
+			e.SetHandled()
+
+			asset.Shares = edit.Shares
+			asset.Goal = edit.Goal
+
+			onSave()
+			d.Close()
+		})
+	})
+
+	d.RunDialog(parent)
+}
+
+func loadRows(tickers map[string]database.Asset) []AssetRow {
+	rows := make([]AssetRow, 0, len(tickers))
+
+	for _, asset := range tickers {
+		rows = append(rows, AssetRow{
+			Edit:  icons.EditFill,
+			Asset: asset,
+		})
 	}
 
 	sort.Slice(rows, func(i, j int) bool {
@@ -245,7 +298,7 @@ func fieldIndex(t reflect.Type, name string) int {
 
 // Returns true if either the confirmed or projected ex-date
 // is between today and 30 days from today.
-func hasUpcomingExDate(asset database.Asset) bool {
+func hasUpcomingExDate(asset AssetRow) bool {
 	today := civil.DateOf(time.Now())
 	cutoff := today.AddDays(30)
 

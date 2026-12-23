@@ -30,6 +30,11 @@ type Asset struct {
 	Dividends       Dividend
 }
 
+type AssetEdit struct {
+	Shares float64
+	Goal   float64
+}
+
 type Dividend struct {
 	NextPayDate             civil.Date
 	LastPayDate             civil.Date
