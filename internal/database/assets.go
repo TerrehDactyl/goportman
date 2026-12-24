@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"cloud.google.com/go/civil"
+	"cogentcore.org/core/core"
+	"cogentcore.org/core/events"
+	"cogentcore.org/core/tree"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/alpaca"
 	"github.com/alpacahq/alpaca-trade-api-go/v3/marketdata"
 )
@@ -30,11 +33,6 @@ type Asset struct {
 	Dividends       Dividend
 }
 
-type AssetEdit struct {
-	Shares float64
-	Goal   float64
-}
-
 type Dividend struct {
 	NextPayDate             civil.Date
 	LastPayDate             civil.Date
@@ -46,6 +44,75 @@ type Dividend struct {
 	AnnualYield             float64
 	Payouts                 []float64
 	ExDates                 []civil.Date
+}
+
+type AssetEdit struct {
+	Shares float64
+	Goal   float64
+}
+
+type CivilDateField struct {
+	core.Frame
+	Date *civil.Date
+}
+
+func (d *Dividend) FieldWidget(field string) core.Value {
+	var date *civil.Date
+
+	switch field {
+	case "NextPayDate":
+		date = &d.NextPayDate
+	case "LastPayDate":
+		date = &d.LastPayDate
+	case "LastExDate":
+		date = &d.LastExDate
+	case "NextExDate":
+		date = &d.NextExDate
+	case "NextProjectedExDate":
+		date = &d.NextProjectedExDate
+	default:
+		return nil
+	}
+
+	w := tree.New[CivilDateField]()
+	w.Date = date
+	return w
+}
+
+func (d *CivilDateField) WidgetValue() any {
+	return d.Date
+}
+
+func (d *CivilDateField) Init() {
+	d.Frame.Init()
+
+	d.Maker(func(p *tree.Plan) {
+		tree.Add(p, func(tf *core.TextField) {
+			tf.SetPlaceholder("YYYY-MM-DD")
+
+			if *d.Date != (civil.Date{}) {
+				tf.SetText(d.Date.String())
+			}
+
+			tf.OnChange(func(e events.Event) {
+				if tf.Text() == "" {
+					*d.Date = civil.Date{}
+				} else {
+					date, err := civil.ParseDate(tf.Text())
+					if err != nil {
+						return
+					}
+					*d.Date = date
+				}
+
+				d.SendChange(e)
+			})
+		})
+	})
+}
+
+func init() {
+	core.AddValueType[civil.Date, CivilDateField]()
 }
 
 func (d Dividend) MarshalJSON() ([]byte, error) {
