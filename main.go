@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"goportman/internal/database"
 	"log"
 	"os"
@@ -158,7 +159,10 @@ func main() {
 	table = core.NewTable(b)
 	editCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Edit")
 	dividendsCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Dividends")
+	fmt.Printf("dividends col: %d\n", dividendsCol)
+	// dividendsCol := 8
 	symbolCol := fieldIndex(reflect.TypeOf(AssetRow{}), "Symbol")
+	fmt.Printf("symbolCol: %d\n", symbolCol)
 
 	table.SetTableStyler(func(w core.Widget, s *styles.Style, row, col int) {
 		if col == editCol {
@@ -181,6 +185,13 @@ func main() {
 			})
 		}
 
+		if col == symbolCol && row >= 0 && row < len(rows) {
+			w.AsWidget().SetTooltip(rows[row].Name)
+		}
+
+		wb := w.AsWidget()
+		wb.Styles.Grow.X = 0
+
 		if col == dividendsCol && row >= 0 && row < len(rows) {
 			if hasUpcomingExDate(rows[row]) {
 				s.Background = colors.Scheme.Error.Base
@@ -188,11 +199,6 @@ func main() {
 			}
 		}
 
-		if col == symbolCol && row >= 0 && row < len(rows) {
-			w.AsWidget().SetTooltip(rows[row].Name)
-		}
-
-		w.AsWidget().Styles.Grow.X = 0
 	})
 
 	table.SetSlice(&rows)
@@ -276,21 +282,20 @@ func loadRows(tickers map[string]database.Asset) []AssetRow {
 }
 
 func fieldIndex(t reflect.Type, name string) int {
-	visibleIndex := 0
+	index := 0
 
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-
-		// Skip fields hidden from the table.
-		if field.Tag.Get("table") == "-" {
+	for _, field := range reflect.VisibleFields(t) {
+		if field.Anonymous {
 			continue
 		}
 
 		if field.Name == name {
-			return visibleIndex
+			return index
 		}
 
-		visibleIndex++
+		if field.Tag.Get("table") != "-" {
+			index++
+		}
 	}
 
 	return -1
