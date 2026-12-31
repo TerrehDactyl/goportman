@@ -303,8 +303,8 @@ func (a *Alpaca) GetAssetData() error {
 		ticker := a.Assets[symbol]
 		dividend.AveragePayout = Average(dividend.Payouts)
 		ticker.Price = trades[symbol].Price
-		ticker.RemainingShares = ticker.Goal - ticker.Shares
-		ticker.RemainingCost = ticker.RemainingShares * ticker.Price
+		ticker.RemainingShares = max(ticker.Goal-ticker.Shares, 0)
+		ticker.RemainingCost = max(ticker.RemainingShares*ticker.Price, 0)
 		ticker.CurrentValue = ticker.Shares * ticker.Price
 		dividend.AverageYieldPerDividend = (dividend.AveragePayout / ticker.Price) * 100
 		dividend.AnnualYield = Sum(dividend.Payouts) / ticker.Price * 100
